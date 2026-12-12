@@ -56,8 +56,7 @@ jobs:
           "Content-Type: text/plain; charset=UTF-8\n"
           "Content-Transfer-Encoding: 8bit\n"
           EOF
-          msguniq --force-po translations/source/zh-CN/sccomp/messages.po | msgfmt - -o /tmp/scc-zh-CN.mo
-          ls -l /tmp/scc-zh-CN.mo
+          cat translations/source/zh-CN/sccomp/messages.po
 
       - name: Free disk space
         run: |
