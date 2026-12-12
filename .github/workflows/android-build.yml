@@ -45,7 +45,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential autoconf automake libtool pkg-config bison flex gperf \
-            nasm patch git zip unzip uuid-dev ccache \
+            nasm patch git zip unzip uuid-dev ccache gettext \
             python3 python3-dev python3-setuptools python3-lxml python3-polib \
             libarchive-dev libbz2-dev liblzma-dev zlib1g-dev libzip-dev libexpat1-dev \
             libcairo2-dev libcups2-dev libfontconfig1-dev libfreetype-dev libglib2.0-dev \
@@ -88,6 +88,7 @@ jobs:
       - name: Configure
         run: |
           cat > autogen.input <<'EOF'
+          # 未检出 translations 子模块，默认只构建 en-US；需要中文界面时先取子模块并加上 --with-lang=zh-CN
           --with-distro=LibreOfficeAndroid
           --host=__HOST__
           --with-android-sdk=__SDK__
@@ -96,7 +97,6 @@ jobs:
           --enable-android-editing
           --enable-ccache
           --with-build-platform-configure-options=--without-system-libxml
-          --with-lang=zh-CN
           EOF
           sed -i \
             -e "s|__HOST__|${{ matrix.host }}|" \
