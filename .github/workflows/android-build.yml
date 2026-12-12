@@ -1,0 +1,127 @@
+name: Android build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}-${{ matrix.abi }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            host: aarch64-linux-android
+          - abi: armeabi-v7a
+            host: arm-linux-androideabi
+          - abi: x86
+            host: i686-linux-android
+          - abi: x86_64
+            host: x86_64-linux-android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/emulator \
+            "$AGENT_TOOLSDIRECTORY"
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential autoconf automake libtool pkg-config bison flex gperf \
+            nasm patch git zip unzip uuid-dev ccache \
+            python3 python3-dev python3-setuptools python3-lxml python3-polib \
+            libarchive-dev libbz2-dev liblzma-dev zlib1g-dev libzip-dev libexpat1-dev \
+            libcairo2-dev libcups2-dev libfontconfig1-dev libfreetype-dev libglib2.0-dev \
+            libgraphite2-dev libharfbuzz-dev libicu-dev libdbus-1-dev libdbus-glib-1-dev \
+            libssl-dev libcurl4-openssl-dev libkrb5-dev liblcms2-dev libjpeg-dev \
+            libpng-dev libtiff-dev libwebp-dev libopenjp2-7-dev libxml2-dev libxslt1-dev \
+            libnss3-dev libnspr4-dev libpam0g-dev libcap-dev libacl1-dev libattr1-dev \
+            libmariadb-dev libpq-dev libldap2-dev libsasl2-dev libgpgme-dev \
+            libx11-dev libxext-dev libxrender-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxfixes-dev libxdamage-dev libxt-dev libsm-dev libice-dev \
+            libxau-dev libxdmcp-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev
+          sudo apt-get clean
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Download Android NDK r28c
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ndk.zip" \
+            https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$HOME"
+          echo "ANDROID_NDK_HOME=$HOME/android-ndk-r28c" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ matrix.abi }}
+          max-size: 2G
+
+      - name: Configure
+        run: |
+          cat > autogen.input <<'EOF'
+          --with-distro=LibreOfficeAndroid
+          --host=__HOST__
+          --with-android-sdk=__SDK__
+          --with-android-ndk=__NDK__
+          --with-jdk-home=__JAVA_HOME__
+          --enable-android-editing
+          --enable-ccache
+          --with-build-platform-configure-options=--without-system-libxml
+          --with-lang=zh-CN
+          EOF
+          sed -i \
+            -e "s|__HOST__|${{ matrix.host }}|" \
+            -e "s|__SDK__|$ANDROID_HOME|" \
+            -e "s|__NDK__|$ANDROID_NDK_HOME|" \
+            -e "s|__JAVA_HOME__|$JAVA_HOME|" \
+            autogen.input
+          cat autogen.input
+          ./autogen.sh
+
+      - name: Build
+        run: make -j"$(nproc)"
+
+      - name: Collect APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk"
+          find . -path '*/outputs/apk/*' -name '*.apk' -exec cp -v {} "$RUNNER_TEMP/apk/" \;
+          ls -l "$RUNNER_TEMP/apk"
+          df -h /
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: libreoffice-android-${{ matrix.abi }}
+          path: ${{ runner.temp }}/apk/*.apk
+          if-no-files-found: error
+          retention-days: 14
