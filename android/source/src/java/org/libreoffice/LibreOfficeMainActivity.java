@@ -34,6 +34,7 @@ import android.widget.Toast;
 
 import org.libreoffice.overlay.CalcHeadersController;
 import org.libreoffice.overlay.DocumentOverlay;
+import org.libreoffice.ui.DesktopMenuBar;
 import org.libreoffice.ui.FileUtilities;
 import org.libreoffice.ui.LibreOfficeUIActivity;
 import org.mozilla.gecko.gfx.GeckoLayerClient;
@@ -96,6 +97,7 @@ public class LibreOfficeMainActivity extends AppCompatActivity implements Shared
     private FontController mFontController;
     private SearchController mSearchController;
     private UNOCommandsController mUNOCommandsController;
+    private DesktopMenuBar mDesktopMenuBar;
     private CalcHeadersController mCalcHeadersController;
     private LOKitTileProvider mTileProvider;
     private String mPassword;
@@ -132,6 +134,8 @@ public class LibreOfficeMainActivity extends AppCompatActivity implements Shared
         setContentView(R.layout.activity_main);
 
         toolbarTop = findViewById(R.id.toolbar);
+        mDesktopMenuBar = new DesktopMenuBar(this, findViewById(R.id.desktop_menubar));
+        mDesktopMenuBar.setVisible(mIsExperimentalMode);
         hideBottomToolbar();
 
         mToolbarController = new ToolbarController(this, toolbarTop);
@@ -310,6 +314,9 @@ public class LibreOfficeMainActivity extends AppCompatActivity implements Shared
                 && sPrefs.getBoolean(ENABLE_EXPERIMENTAL_PREFS_KEY, false);
         mIsDeveloperMode = mIsExperimentalMode
                 && sPrefs.getBoolean(ENABLE_DEVELOPER_PREFS_KEY, false);
+        if (mDesktopMenuBar != null) {
+            mDesktopMenuBar.setVisible(mIsExperimentalMode);
+        }
         if (sPrefs.getInt(ASSETS_EXTRACTED_PREFS_KEY, 0) != BuildConfig.VERSION_CODE) {
             if(copyFromAssets(getAssets(), "unpack", getApplicationInfo().dataDir)) {
                 sPrefs.edit().putInt(ASSETS_EXTRACTED_PREFS_KEY, BuildConfig.VERSION_CODE).apply();
