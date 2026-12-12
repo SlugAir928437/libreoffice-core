@@ -105,7 +105,20 @@ jobs:
             -e "s|__JAVA_HOME__|$JAVA_HOME|" \
             autogen.input
           cat autogen.input
-          ./autogen.sh
+          set +e
+          ./autogen.sh > "$RUNNER_TEMP/configure.log" 2>&1
+          rc=$?
+          set -e
+          grep -E "configure: error|Error running|configure: WARNING" "$RUNNER_TEMP/configure.log" | tail -20 || true
+          if [ "$rc" -ne 0 ]; then
+            err=$(grep -m1 -E "configure: error" "$RUNNER_TEMP/configure.log" | cut -c1-900)
+            if [ -z "$err" ]; then
+              err=$(tail -c 900 "$RUNNER_TEMP/configure.log" | tr '\n' ' ')
+            fi
+            echo "::error title=configure failed::$err"
+            tail -80 "$RUNNER_TEMP/configure.log"
+            exit "$rc"
+          fi
 
       - name: Build
         run: make -j"$(nproc)"
