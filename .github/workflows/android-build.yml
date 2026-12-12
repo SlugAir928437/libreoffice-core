@@ -33,6 +33,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Import zh-CN translations
+        run: |
+          rm -rf translations
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/LibreOffice/translations.git translations
+          git -C translations sparse-checkout set source/zh-CN
+          du -sh translations
+          ls translations/source/zh-CN | head
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
@@ -88,7 +97,8 @@ jobs:
       - name: Configure
         run: |
           cat > autogen.input <<'EOF'
-          # 未检出 translations 子模块，默认只构建 en-US；需要中文界面时先取子模块并加上 --with-lang=zh-CN
+          # 中文界面：translations 子模块由上一步稀疏检出 zh-CN 翻译
+          --with-lang=zh-CN
           --with-distro=LibreOfficeAndroid
           --host=__HOST__
           --with-android-sdk=__SDK__
