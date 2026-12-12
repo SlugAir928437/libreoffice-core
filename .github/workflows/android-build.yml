@@ -8,15 +8,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: android-${{ github.ref }}-${{ matrix.abi }}
-  cancel-in-progress: true
-
 jobs:
   build:
     name: ${{ matrix.abi }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    concurrency:
+      group: android-${{ github.ref }}-${{ matrix.abi }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
