@@ -24,7 +24,11 @@
 #include <unx/gtk/gtkdata.hxx>
 #include <unx/gtk/gtkinst.hxx>
 #include <unx/genprn.h>
+#if !defined(ANDROID)
 #include <unx/salobj.h>
+#endif
+#include <vcl/opengl/OpenGLContext.hxx>
+#include <vclpluginapi.h>
 #include <unx/gtk/gtkgdi.hxx>
 #include <unx/gtk/gtkframe.hxx>
 #include <unx/gtk/gtkobject.hxx>
@@ -301,8 +305,10 @@ SalObject* GtkInstance::CreateObject( SalFrame* pParent, SystemWindowData* pWind
 {
     EnsureInit();
     //FIXME: Missing CreateObject functionality ...
+#if !defined(ANDROID)
     if (pWindowData && pWindowData->bClipUsingNativeWidget)
         return new GtkSalObjectWidgetClip(static_cast<GtkSalFrame*>(pParent), bShow);
+#endif
     return new GtkSalObject(static_cast<GtkSalFrame*>(pParent), bShow);
 }
 
@@ -1730,6 +1736,7 @@ GtkInstance::ImplCreateDragSource(const SystemEnvData& rSysEnv)
     return new GtkInstDragSource(static_cast<GtkSalFrame*>(rSysEnv.pSalFrame));
 }
 
+#if !defined(ANDROID)
 namespace {
 
 class GtkOpenGLContext : public OpenGLContext
@@ -2050,9 +2057,16 @@ private:
 
 }
 
+#endif
+
 OpenGLContext* GtkInstance::CreateOpenGLContext()
 {
+#if defined(ANDROID)
+    // No OpenGL context support in the GTK4/Android backend yet.
+    return nullptr;
+#else
     return new GtkOpenGLContext;
+#endif
 }
 
 // tdf#123800 avoid requiring wayland at runtime just because it existed at buildtime
@@ -24273,7 +24287,9 @@ std::unique_ptr<weld::Builder> GtkInstance::CreateInterimBuilder(vcl::Window* pP
     // Create a foreign window which we know is a GtkGrid and make the native widgets a child of that, so we can
     // support GtkWidgets within a vcl::Window
     SystemWindowData winData = {};
+#if !defined(ANDROID)
     winData.bClipUsingNativeWidget = true;
+#endif
     auto xEmbedWindow = VclPtr<SystemChildWindow>::Create(pParent, 0, &winData, false);
     xEmbedWindow->Show(true, ShowFlags::NoActivate);
     xEmbedWindow->set_expand(true);

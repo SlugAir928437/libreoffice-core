@@ -12718,6 +12718,12 @@ dnl Show which vclplugs will be built.
 dnl ===================================================================
 R=""
 
+dnl --enable-gtk4 explicitly asks for the GTK4 plugin, even on platforms where
+dnl test_gtk4 defaults to no because there is no X11 (e.g. Android, iOS).
+if test "x$enable_gtk4" = "xyes"; then
+    test_gtk4=yes
+fi
+
 libo_ENABLE_VCLPLUG([gen])
 libo_ENABLE_VCLPLUG([gtk3])
 libo_ENABLE_VCLPLUG([gtk3_kde5])

@@ -30,8 +30,17 @@
 #include <sal/config.h>
 
 #include <cstdlib>
+#include <cstdio>
 #include <iostream>
 #include <string_view>
+
+/* Android 上 stderr 被重定向到 /dev/null，诊断日志必须走 logcat */
+#if defined ANDROID
+#include <android/log.h>
+#define LOS_LOG(...) __android_log_print(ANDROID_LOG_INFO, "VclSpike", __VA_ARGS__)
+#else
+#define LOS_LOG(...) fprintf(stderr, __VA_ARGS__)
+#endif
 
 #include <app.hxx>
 #include <dp_shared.hxx>
@@ -789,6 +798,10 @@ OUString    Desktop::CreateErrorMsgString(
 void Desktop::HandleBootstrapErrors(
     BootstrapError aBootstrapError, OUString const & aErrorMessage )
 {
+    SAL_WARN("desktop.app", "bootstrap error " << static_cast<int>(aBootstrapError)
+                                               << " '" << aErrorMessage << "'");
+    LOS_LOG("LODESKTOP bootstrap error %d '%s'\n", static_cast<int>(aBootstrapError),
+            OUStringToOString(aErrorMessage, RTL_TEXTENCODING_UTF8).getStr());
     if ( aBootstrapError == BE_PATHINFO_MISSING )
     {
         OUString                    aErrorMsg;
@@ -1327,6 +1340,8 @@ int Desktop::Main()
     // Remember current context object
     css::uno::ContextLayer layer( css::uno::getCurrentContext() );
 
+    LOS_LOG("LODESKTOP Main enter\n");
+
     if ( m_aBootstrapError != BE_OK )
     {
         HandleBootstrapErrors( m_aBootstrapError, m_aBootstrapErrorMessage );
@@ -1340,6 +1355,7 @@ int Desktop::Main()
 
     // Detect desktop environment - need to do this as early as possible
     css::uno::setCurrentContext( new DesktopContext( css::uno::getCurrentContext() ) );
+    LOS_LOG("LODESKTOP after DesktopContext\n");
 
     if (officecfg::Office::Common::Misc::PreloadJVM::get() && pExecGlobals)
     {
@@ -1358,11 +1374,13 @@ int Desktop::Main()
 #if !ENABLE_WASM_STRIP_SPLASH
     OpenSplashScreen();
 #endif
+    LOS_LOG("LODESKTOP after OpenSplashScreen\n");
 
     SetSplashScreenProgress(10);
     recordTime(startT, "SetSplashScreenProgress(10): time = ");
 
     userinstall::Status inst_fin = userinstall::finalize();
+    LOS_LOG("LODESKTOP after userinstall %d\n", static_cast<int>(inst_fin));
     if (inst_fin != userinstall::EXISTED && inst_fin != userinstall::CREATED)
     {
         SAL_WARN( "desktop.app", "userinstall failed: " << inst_fin);
@@ -1377,6 +1395,7 @@ int Desktop::Main()
     }
     // refresh path information
     utl::Bootstrap::reloadData();
+    LOS_LOG("LODESKTOP after reloadData\n");
     SetSplashScreenProgress(20);
 
     recordTime(startT, "SetSplashScreenProgress(20): time = ");
@@ -1386,6 +1405,7 @@ int Desktop::Main()
     Reference< XRestartManager > xRestartManager( OfficeRestartManager::get(xContext) );
 
     RegisterServices();
+    LOS_LOG("LODESKTOP after RegisterServices\n");
 
     SetSplashScreenProgress(25);
 
@@ -1416,6 +1436,7 @@ int Desktop::Main()
     //  Read the common configuration items for optimization purpose
     if ( !InitializeConfiguration() )
         return EXIT_FAILURE;
+    LOS_LOG("LODESKTOP after InitializeConfiguration\n");
 
     SetSplashScreenProgress(30);
 
@@ -1438,6 +1459,7 @@ int Desktop::Main()
     recordTime(startT, "SetSplashScreenProgress(40): time = ");
 
     Reference<XDesktop2> xDesktop = css::frame::Desktop::create(xContext);
+    LOS_LOG("LODESKTOP after Desktop::create %d\n", int(xDesktop.is()));
 
 #if HAVE_FEATURE_UPDATE_MAR
     if (!rCmdLineArgs.IsHeadless()

@@ -175,7 +175,13 @@ void LocaleDataWrapper::loadData()
             if (pCal == xCals.end())
                 pCal = xCals.begin();
         }
-        xDefaultCalendar = std::make_shared<Calendar2>( *pCal);
+        if (pCal == xCals.end())
+        {
+            SAL_WARN("unotools.i18n", "no calendar data for " << maLanguageTag.getBcp47());
+            xDefaultCalendar = std::make_shared<Calendar2>();
+        }
+        else
+            xDefaultCalendar = std::make_shared<Calendar2>( *pCal);
     }
 
     loadDateOrders();

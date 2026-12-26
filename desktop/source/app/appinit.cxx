@@ -19,7 +19,12 @@
 
 
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
+
+#if defined ANDROID
+#include <android/log.h>
+#endif
 
 #include <app.hxx>
 #include <dp_shared.hxx>
@@ -61,14 +66,32 @@ static void configureUcb()
 {
     // For backwards compatibility, in case some code still uses plain
     // createInstance w/o args directly to obtain an instance:
-    UniversalContentBroker::create(comphelper::getProcessComponentContext());
+    try
+    {
+        UniversalContentBroker::create(comphelper::getProcessComponentContext());
+    }
+    catch (const css::uno::Exception & e)
+    {
+#if defined ANDROID
+        __android_log_print(ANDROID_LOG_ERROR, "VclSpike", "configureUcb failed: %s",
+                            OUStringToOString(e.Message, RTL_TEXTENCODING_UTF8).getStr());
+#endif
+        throw;
+    }
 }
 
 void Desktop::InitApplicationServiceManager()
 {
     Reference<XMultiServiceFactory> sm;
 #ifdef ANDROID
+    /* 安卓上 assets 不是文件系统路径，unorc 由宿主应用解压到可写目录后
+     * 通过 LIBO_UNO_INI 告知；没有该变量时才退回旧路径 */
     OUString aUnoRc( "file:///assets/program/unorc" );
+    {
+        const char* pEnv = getenv("LIBO_UNO_INI");
+        if (pEnv && *pEnv)
+            aUnoRc = OUString::fromUtf8(pEnv);
+    }
     sm.set(
         cppu::defaultBootstrap_InitialComponentContext( aUnoRc )->getServiceManager(),
         UNO_QUERY_THROW);

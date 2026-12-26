@@ -23,7 +23,9 @@
 #include <gtk/gtk.h>
 #include <gdk/gdk.h>
 #if GTK_CHECK_VERSION(4,0,0)
+#if defined(GDK_WINDOWING_X11)
 #include <gdk/x11/gdkx.h>
+#endif
 #else
 #include <gdk/gdkx.h>
 #endif
@@ -31,7 +33,10 @@
 #include <com/sun/star/accessibility/XAccessibleContext.hpp>
 #include <com/sun/star/accessibility/XAccessibleEventListener.hpp>
 #include <unx/gendata.hxx>
+#include <unx/gendisp.hxx>
+#if defined(GDK_WINDOWING_X11)
 #include <unx/saldisp.hxx>
+#endif
 #include <unx/gtk/gtksys.hxx>
 #include <vcl/ptrstyle.hxx>
 #include <osl/conditn.hxx>

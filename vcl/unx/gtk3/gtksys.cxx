@@ -121,6 +121,11 @@ GtkSalSystem::countScreenMonitors()
 SalX11Screen
 GtkSalSystem::getXScreenFromDisplayScreen(unsigned int nScreen)
 {
+#if !defined(GDK_WINDOWING_X11)
+    // No X11 screens on this backend (e.g. Android): there is only screen 0.
+    (void)nScreen;
+    return SalX11Screen(0);
+#else
     if (!DLSYM_GDK_IS_X11_DISPLAY(mpDisplay))
         return SalX11Screen (0);
 
@@ -134,6 +139,7 @@ GtkSalSystem::getXScreenFromDisplayScreen(unsigned int nScreen)
         return SalX11Screen (0);
 #endif
     return SalX11Screen(gdk_x11_screen_get_screen_number(pScreen));
+#endif
 }
 
 #if !GTK_CHECK_VERSION(4, 0, 0)

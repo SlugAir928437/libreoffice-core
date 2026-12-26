@@ -49,10 +49,7 @@ $(eval $(call gb_Library_use_sdk_api,vclplug_gtk4))
 
 $(eval $(call gb_Library_add_libs,vclplug_gtk4,\
 	$(GTK4_LIBS) \
-	-lX11 \
-	-lXext \
-	-lSM \
-	-lICE \
+	$(if $(filter ANDROID iOS,$(OS)),,-lX11 -lXext -lSM -lICE) \
 ))
 
 $(eval $(call gb_Library_use_libraries,vclplug_gtk4,\

@@ -799,6 +799,11 @@ $(eval $(call gb_Library_add_libs,vcl,\
 $(eval $(call gb_Library_add_exception_objects,vcl,\
     vcl/android/androidinst \
 ))
+ifneq ($(ENABLE_GTK4),)
+$(eval $(call gb_Library_add_defs,vcl,\
+    -DENABLE_GTK4 \
+))
+endif
 endif
 
 

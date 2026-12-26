@@ -42,8 +42,10 @@
 
 #include <gtk/gtk.h>
 
+#if defined(GDK_WINDOWING_X11)
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#endif
 #include <unx/gtk/gtkbackend.hxx>
 
 #include <strings.hrc>
@@ -55,6 +57,14 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+
+#if defined(ANDROID)
+#include <android/log.h>
+// Android spike: GTK4 下没有 X11 expose 事件，绘制链路的每一环都打点，便于定位断点
+#define VCLPAINT_LOG(...) __android_log_print(ANDROID_LOG_INFO, "VclPaint", __VA_ARGS__)
+#else
+#define VCLPAINT_LOG(...) ((void)0)
+#endif
 
 #if OSL_DEBUG_LEVEL > 1
 #  include <cstdio>
@@ -845,6 +855,22 @@ void GtkSalFrame::widget_set_size_request(tools::Long nWidth, tools::Long nHeigh
 
 void GtkSalFrame::window_resize(tools::Long nWidth, tools::Long nHeight)
 {
+#if defined(ANDROID)
+    /* Android spike: 手机屏幕（GDK 逻辑坐标）比桌面 UI 期望的窗口小得多。
+     * GTK4 下 window_resize 只是给窗口/绘制区设 size request，超屏的 request
+     * 会让 GTK 按超屏尺寸分配子控件，UI 右侧/底部被裁掉（StartCenter 默认
+     * 625x430，而手机逻辑宽度只有 360）。这里把 request 夹进 surface 范围，
+     * 让绘制区真正缩到屏幕大小，VCL 收到 Resize 后按屏宽重排。 */
+    if (GdkSurface* pGdkSurface = widget_get_surface(m_pWindow))
+    {
+        const tools::Long nMaxWidth = gdk_surface_get_width(pGdkSurface);
+        const tools::Long nMaxHeight = gdk_surface_get_height(pGdkSurface);
+        if (nMaxWidth > 0 && nWidth > nMaxWidth)
+            nWidth = nMaxWidth;
+        if (nMaxHeight > 0 && nHeight > nMaxHeight)
+            nHeight = nMaxHeight;
+    }
+#endif
     m_nWidthRequest = nWidth;
     m_nHeightRequest = nHeight;
     if (!GTK_IS_WINDOW(m_pWindow))
@@ -1246,10 +1272,14 @@ void GtkSalFrame::InitCommon()
     }
 
     //system data
+#if !defined(ANDROID)
     m_aSystemData.SetWindowHandle(GetNativeWindowHandle(m_pWindow));
+#endif
     m_aSystemData.pSalFrame     = this;
     m_aSystemData.pWidget       = m_pWindow;
+#if !defined(ANDROID)
     m_aSystemData.nScreen       = m_nXScreen.getXScreen();
+#endif
 
 #if defined(GDK_WINDOWING_X11)
     GdkDisplay *pDisplay = getGdkDisplay();
@@ -2145,14 +2175,37 @@ bool GtkSalFrame::AllocateFrame()
     if (m_pSurface)
         cairo_surface_destroy(m_pSurface);
 
+#if defined(ANDROID)
+    /* Android spike: GTK4 的绘制上下文是逻辑坐标（像素 = 逻辑 * scale），
+     * 之前按 1x 建后台 surface 会被 GTK 放大 3 倍（文字模糊、窗口超出屏幕）。
+     * 这里按 GDK 的 scale 建物理像素 surface，并把 device scale 告诉 cairo，
+     * 于是 VCL 内部仍然用逻辑坐标绘制，出图却是物理分辨率。 */
+    const int nScale = m_pDrawingArea ? gtk_widget_get_scale_factor(GTK_WIDGET(m_pDrawingArea)) : 1;
+    const double fScale = nScale > 0 ? nScale : 1.0;
+    m_pSurface = surface_create_similar_surface(widget_get_surface(m_pWindow),
+                                                CAIRO_CONTENT_COLOR_ALPHA,
+                                                aFrameSize.getX() * fScale,
+                                                aFrameSize.getY() * fScale);
+    if (m_pSurface)
+        cairo_surface_set_device_scale(m_pSurface, fScale, fScale);
+#else
     m_pSurface = surface_create_similar_surface(widget_get_surface(m_pWindow),
                                                 CAIRO_CONTENT_COLOR_ALPHA,
                                                 aFrameSize.getX(),
                                                 aFrameSize.getY());
+#endif
     m_aFrameSize = aFrameSize;
 
     cairo_surface_set_user_data(m_pSurface, SvpSalGraphics::getDamageKey(), &m_aDamageHandler, nullptr);
     SAL_INFO("vcl.gtk3", "allocated Frame size of " << maGeometry.width() << " x " << maGeometry.height());
+    VCLPAINT_LOG("AllocateFrame %dx%d surface=%p status=%d scale=%.2f", aFrameSize.getX(), aFrameSize.getY(),
+                 (void*)m_pSurface, m_pSurface ? (int)cairo_surface_status(m_pSurface) : -1,
+#if defined(ANDROID)
+                 fScale
+#else
+                 1.0
+#endif
+                 );
 
     if (m_pGraphics)
         m_pGraphics->setSurface(m_pSurface, m_aFrameSize);
@@ -2242,6 +2295,18 @@ void GtkSalFrame::GetWorkArea( AbsoluteScreenPixelRectangle& rRect )
     GdkDisplay* pDisplay = gtk_widget_get_display(m_pWindow);
     GdkSurface* gdkWindow = widget_get_surface(m_pWindow);
     GdkMonitor* pMonitor = gdk_display_get_monitor_at_surface(pDisplay, gdkWindow);
+#if defined(ANDROID)
+    /* Android spike: GDK 的 Android 后端不登记任何 monitor，
+     * gdk_display_get_monitor_at_surface 返回 nullptr，下面直接读 aRect 会是未初始化内存。
+     * 没有 monitor 时退化成"窗口区域"。 */
+    if (!pMonitor)
+    {
+        const int nW = GTK_WIDGET(m_pWindow) ? gtk_widget_get_width(GTK_WIDGET(m_pWindow)) : 0;
+        const int nH = GTK_WIDGET(m_pWindow) ? gtk_widget_get_height(GTK_WIDGET(m_pWindow)) : 0;
+        rRect = AbsoluteScreenPixelRectangle(0, 0, nW, nH);
+        return;
+    }
+#endif
     gdk_monitor_get_geometry(pMonitor, &aRect);
     rRect = AbsoluteScreenPixelRectangle(aRect.x, aRect.y, aRect.x+aRect.width, aRect.y+aRect.height);
 #endif
@@ -2606,6 +2671,7 @@ void GtkSalFrame::SetScreenNumber( unsigned int nNewScreen )
 
 void GtkSalFrame::updateWMClass()
 {
+#if defined(GDK_WINDOWING_X11)
     if (!DLSYM_GDK_IS_X11_DISPLAY(getGdkDisplay()))
         return;
 
@@ -2624,6 +2690,9 @@ void GtkSalFrame::updateWMClass()
                    GtkSalFrame::GetNativeWindowHandle(m_pWindow),
                    pClass );
     XFree( pClass );
+#else
+    // No X11 WM_CLASS support on this backend.
+#endif
 }
 
 void GtkSalFrame::SetApplicationID( const OUString &rWMClass )
@@ -2660,6 +2729,13 @@ void GtkSalFrame::ShowFullScreen( bool bFullScreen, sal_Int32 nScreen )
 
 void GtkSalFrame::SessionManagerInhibit(bool bStart, ApplicationInhibitFlags eType, std::u16string_view sReason, const char* application_id)
 {
+#if defined(ANDROID)
+    // No session manager / X11 screensaver on Android.
+    (void)bStart;
+    (void)eType;
+    (void)sReason;
+    (void)application_id;
+#else
     guint nWindow(0);
     std::optional<Display*> aDisplay;
 
@@ -2671,6 +2747,7 @@ void GtkSalFrame::SessionManagerInhibit(bool bStart, ApplicationInhibitFlags eTy
 
     m_SessionManagerInhibitor.inhibit(bStart, sReason, eType,
                                       nWindow, aDisplay, application_id);
+#endif
 }
 
 void GtkSalFrame::StartPresentation( bool bStart )
@@ -3831,6 +3908,10 @@ void GtkSalFrame::damaged(sal_Int32 nExtentsX, sal_Int32 nExtentsY,
     if (nExtentsWidth <= 0 || nExtentsHeight <= 0)
         return;
 
+    VCLPAINT_LOG("damaged %d,%d %dx%d surface_status=%d", (int)nExtentsX, (int)nExtentsY,
+                 (int)nExtentsWidth, (int)nExtentsHeight,
+                 m_pSurface ? (int)cairo_surface_status(m_pSurface) : -1);
+
 #if !GTK_CHECK_VERSION(4, 0, 0)
     gtk_widget_queue_draw_area(GTK_WIDGET(m_pDrawingArea),
                                nExtentsX, nExtentsY,
@@ -3845,8 +3926,39 @@ void GtkSalFrame::damaged(sal_Int32 nExtentsX, sal_Int32 nExtentsY,
 // blit our backing cairo surface to the target cairo context
 void GtkSalFrame::DrawingAreaDraw(cairo_t *cr)
 {
+    VCLPAINT_LOG("DrawingAreaDraw cr=%p surface=%p", (void*)cr, (void*)m_pSurface);
+#if defined(ANDROID)
+    VCLPAINT_LOG("  entry: cr_status=%d target=%d src_status=%d", (int)cairo_status(cr),
+                 (int)cairo_surface_get_type(cairo_get_target(cr)),
+                 m_pSurface ? (int)cairo_surface_status(m_pSurface) : -1);
+#endif
+    cairo_set_source_surface(cr, m_pSurface, 0, 0);
+#if defined(ANDROID)
+    VCLPAINT_LOG("  after set_source: cr_status=%d", (int)cairo_status(cr));
+#endif
+    cairo_paint(cr);
+#if defined(ANDROID)
+    VCLPAINT_LOG("  after paint: cr_status=%d", (int)cairo_status(cr));
+#endif
+#if defined(ANDROID)
+    // 一次性导出一份 VCL 后台帧，便于和屏幕截图对照
+    static bool bDumped = false;
+    if (!bDumped && m_pSurface)
+    {
+        const char* pDump = getenv("VCLSPIKE_DUMP");
+        if (pDump && *pDump)
+        {
+            bDumped = true;
+            cairo_surface_flush(m_pSurface);
+            cairo_status_t eStatus = cairo_surface_write_to_png(m_pSurface, pDump);
+            VCLPAINT_LOG("dumped %s status=%d type=%d", pDump, (int)eStatus,
+                         (int)cairo_surface_get_type(m_pSurface));
+        }
+    }
+#endif
     cairo_set_source_surface(cr, m_pSurface, 0, 0);
     cairo_paint(cr);
+    VCLPAINT_LOG("DrawingAreaDraw done status=%d", (int)cairo_status(cr));
 }
 
 #if !GTK_CHECK_VERSION(4, 0, 0)
@@ -4040,8 +4152,14 @@ void GtkSalFrame::TriggerPaintEvent()
     //The other alternative was to always paint everything on "draw", but
     //that duplicates the amount of drawing and is hideously slow
     SAL_INFO("vcl.gtk3", "force painting" << 0 << "," << 0 << " " << maGeometry.width() << "x" << maGeometry.height());
+    VCLPAINT_LOG("TriggerPaintEvent %dx%d", maGeometry.width(), maGeometry.height());
     SalPaintEvent aPaintEvt(0, 0, maGeometry.width(), maGeometry.height(), true);
     CallCallbackExc(SalEvent::Paint, &aPaintEvt);
+#if defined(ANDROID)
+    VCLPAINT_LOG("TriggerPaintEvent done surface_status=%d",
+                 m_pSurface ? (int)cairo_surface_status(m_pSurface) : -1);
+#endif
+    queue_draw();
     queue_draw();
 }
 

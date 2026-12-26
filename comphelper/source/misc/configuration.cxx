@@ -34,6 +34,10 @@
 #include <sal/log.hxx>
 #include <i18nlangtag/languagetag.hxx>
 
+#if defined ANDROID
+#include <android/log.h>
+#endif
+
 namespace com::sun::star::uno { class XComponentContext; }
 
 namespace {
@@ -110,9 +114,22 @@ comphelper::detail::ConfigurationWrapper::get(
 
 comphelper::detail::ConfigurationWrapper::ConfigurationWrapper(
     css::uno::Reference<css::uno::XComponentContext> const & context):
-    context_(context.is() ? context : comphelper::getProcessComponentContext()),
-    access_(css::configuration::ReadWriteAccess::create(context_, u"*"_ustr))
-{}
+    context_(context.is() ? context : comphelper::getProcessComponentContext())
+{
+    try
+    {
+        access_ = css::configuration::ReadWriteAccess::create(context_, u"*"_ustr);
+    }
+    catch (const css::uno::Exception & e)
+    {
+#if defined ANDROID
+        __android_log_print(ANDROID_LOG_ERROR, "VclSpike",
+                            "ReadWriteAccess::create failed: %s",
+                            OUStringToOString(e.Message, RTL_TEXTENCODING_UTF8).getStr());
+#endif
+        throw;
+    }
+}
 
 comphelper::detail::ConfigurationWrapper::~ConfigurationWrapper() {}
 

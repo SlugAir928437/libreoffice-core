@@ -37,6 +37,49 @@
 #include <rtl/process.h>
 #include <salinst.hxx>
 #include <sal/log.hxx>
+
+#if defined ANDROID
+#include <android/log.h>
+#include <dlfcn.h>
+#include <unwind.h>
+#include <cstdint>
+
+namespace
+{
+/* Android 上 stderr 无输出，abort 前把调用栈直接打到 logcat */
+struct BacktraceState
+{
+    int nIndex = 0;
+};
+
+_Unwind_Reason_Code lcl_backtraceCallback(_Unwind_Context* pContext, void* pArg)
+{
+    auto* pState = static_cast<BacktraceState*>(pArg);
+    uintptr_t nPc = _Unwind_GetIP(pContext);
+    if (!nPc)
+        return _URC_NO_REASON;
+    Dl_info aInfo{};
+    if (dladdr(reinterpret_cast<void*>(nPc), &aInfo) != 0 && aInfo.dli_fname)
+    {
+        __android_log_print(ANDROID_LOG_ERROR, "VclSpike", "  bt#%02d %s+0x%lx", pState->nIndex++,
+                            aInfo.dli_fname,
+                            static_cast<unsigned long>(nPc - reinterpret_cast<uintptr_t>(aInfo.dli_fbase)));
+    }
+    else
+    {
+        __android_log_print(ANDROID_LOG_ERROR, "VclSpike", "  bt#%02d pc=0x%lx", pState->nIndex++,
+                            static_cast<unsigned long>(nPc));
+    }
+    return pState->nIndex < 40 ? _URC_NO_REASON : _URC_END_OF_STACK;
+}
+
+void lcl_dumpBacktrace()
+{
+    BacktraceState aState;
+    _Unwind_Backtrace(lcl_backtraceCallback, &aState);
+}
+}
+#endif
 #include <svdata.hxx>
 #include <vcl/DesktopType.hxx>
 #include <vcl/svapp.hxx>
@@ -341,6 +384,7 @@ void SalAbort( const OUString& rErrorText, bool bDumpCore )
 #if defined ANDROID
     OUString aError(rErrorText.isEmpty() ? "Unspecified application error" : rErrorText);
     LOGE("SalAbort: '%s'", OUStringToOString(aError, osl_getThreadTextEncoding()).getStr());
+    lcl_dumpBacktrace();
 #elif defined(iOS)
     NSLog(@"SalAbort: %s", OUStringToOString(rErrorText, osl_getThreadTextEncoding()).getStr());
 #else

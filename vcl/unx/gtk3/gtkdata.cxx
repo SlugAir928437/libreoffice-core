@@ -42,7 +42,14 @@
 
 #include <chrono>
 
+#if defined(ANDROID)
+#include <android/log.h>
+#include <pthread.h>
+#endif
+
+#if !defined(ANDROID)
 using namespace vcl_sal;
+#endif
 
 /***************************************************************
  * class GtkSalDisplay                                         *
@@ -76,9 +83,13 @@ GtkSalDisplay::~GtkSalDisplay()
 
 #if GTK_CHECK_VERSION(4, 0, 0)
 
-static void signalMonitorsChanged(GListModel*, gpointer data)
+// GListModel::items-changed 的签名是 (model, position, removed, added, data)，
+// 之前少写了 3 个 guint 形参，导致 data 实际收到 position(=0)，进而 this 为空崩溃
+static void signalMonitorsChanged(GListModel*, guint, guint, guint, gpointer data)
 {
     GtkSalDisplay* pDisp = static_cast<GtkSalDisplay*>(data);
+    if (!pDisp)
+        return;
     pDisp->emitDisplayChanged();
 }
 
@@ -397,6 +408,24 @@ bool GtkSalData::Yield( bool bWait, bool bHandleAllCurrentEvents )
             bool wasOneEvent = true;
             while( nMaxEvents-- && wasOneEvent )
             {
+#if defined(ANDROID)
+                // Android spike: 确认 Yield 真的在跑、以及用的到底是哪个 GMainContext
+                static int nCalls = 0;
+                static bool bLogged = false;
+                ++nCalls;
+                if (!bLogged)
+                {
+                    bLogged = true;
+                    __android_log_print(ANDROID_LOG_INFO, "VclYield",
+                                        "first Yield: thread=%p ctx_default=%p ctx_thread=%p",
+                                        (void*)pthread_self(), (void*)g_main_context_default(),
+                                        (void*)g_main_context_get_thread_default());
+                }
+                else if ((nCalls % 200) == 0)
+                {
+                    __android_log_print(ANDROID_LOG_INFO, "VclYield", "Yield calls=%d", nCalls);
+                }
+#endif
                 wasOneEvent = g_main_context_iteration( nullptr, bWait && !bWasEvent );
                 if( wasOneEvent )
                     bWasEvent = true;
@@ -525,7 +554,12 @@ void GtkSalData::Init()
     // add executable
     nParams++;
 
+#if defined(ANDROID)
+    // No X11 WM_CLASS / application class name on Android.
+    g_set_application_name("LibreOffice");
+#else
     g_set_application_name(X11Helper::getFrameClassName());
+#endif
 
     // Set consistent name of the root accessible
     OUString aAppName = Application::GetAppName();
@@ -867,6 +901,11 @@ void GtkSalDisplay::TriggerAllUserEventsProcessed()
 
 GtkWidget* GtkSalDisplay::findGtkWidgetForNativeHandle(sal_uIntPtr hWindow) const
 {
+#if defined(ANDROID)
+    // SystemEnvData carries no native window handle on Android.
+    (void)hWindow;
+    return nullptr;
+#else
     for (auto pSalFrame : getFrames())
     {
         const SystemEnvData& rEnvData = pSalFrame->GetSystemData();
@@ -874,6 +913,7 @@ GtkWidget* GtkSalDisplay::findGtkWidgetForNativeHandle(sal_uIntPtr hWindow) cons
             return GTK_WIDGET(rEnvData.pWidget);
     }
     return nullptr;
+#endif
 }
 
 void GtkSalDisplay::eraseFrame(SalFrame* pFrame)

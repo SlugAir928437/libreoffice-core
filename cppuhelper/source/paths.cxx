@@ -22,6 +22,7 @@
 #include <sal/config.h>
 
 #include <cassert>
+#include <cstdlib>
 
 #include <com/sun/star/uno/DeploymentException.hpp>
 #include <osl/file.hxx>
@@ -60,6 +61,12 @@ OUString cppu::getUnoIniUri() {
     //     defaultBootstrap_InitialComponentContext
     // and since rtlBootstrapHandle is not ref-counted doing anything
     // clean here is hardish.
+    // 宿主应用会把 unorc 解压到可写目录，并通过 LIBO_UNO_INI 告知完整 URL
+    if (char const * pIni = ::getenv("LIBO_UNO_INI"))
+    {
+        if (*pIni != '\0')
+            return OUString::fromUtf8(pIni);
+    }
     OUString uri("file:///assets/program");
 #elif defined(__EMSCRIPTEN__)
     OUString uri("file:///instdir/program");

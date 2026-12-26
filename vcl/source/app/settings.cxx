@@ -476,7 +476,14 @@ void ImplStyleData::SetStandardStyles()
     aStdFont.SetCharSet( osl_getThreadTextEncoding() );
     aStdFont.SetWeight( WEIGHT_NORMAL );
     if (!comphelper::IsFuzzing())
+#if defined(ANDROID)
+        // Android spike: 没有 UNO 配置时 DefaultFontConfiguration 取不到
+        // org.openoffice.VCL/DefaultFonts，字体会变成 fontconfig 的任意匹配
+        // （实测落到一个奇怪的 font，文字渲染直接 OOM），这里用 Android 默认 UI 字体
+        aStdFont.SetFamilyName(u"Roboto"_ustr);
+#else
         aStdFont.SetFamilyName(utl::DefaultFontConfiguration::get().getUserInterfaceFont(LanguageTag(u"en"_ustr)));
+#endif
     else
         aStdFont.SetFamilyName(u"Liberation Sans"_ustr);
     maFonts.maAppFont                   = aStdFont;
@@ -2642,6 +2649,13 @@ namespace
         if( nUIMirroring == -1 )
         {
             nUIMirroring = 0; // ask configuration only once
+#if defined(ANDROID)
+            // On Android VCL can run without a UNO component context (no
+            // services.rdb); fall back to the language default instead of
+            // letting DeploymentException escape.
+            try
+            {
+#endif
             utl::OConfigurationNode aNode = utl::OConfigurationTreeRoot::tryCreateWithComponentContext(
                 comphelper::getProcessComponentContext(),
                 u"org.openoffice.Office.Common/I18N/CTL"_ustr );    // note: case sensitive !
@@ -2655,6 +2669,12 @@ namespace
                     nUIMirroring = bTmp ? 1 : 2;
                 }
             }
+#if defined(ANDROID)
+            }
+            catch (const css::uno::Exception&)
+            {
+            }
+#endif
         }
 
         if( nUIMirroring == 0 )  // no config found (eg, setup) or default (nil) was set: check language

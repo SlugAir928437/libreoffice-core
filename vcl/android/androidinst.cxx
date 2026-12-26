@@ -155,12 +155,17 @@ SalFrame *AndroidSalInstance::CreateFrame( SalFrame* pParent, SalFrameStyleFlags
 }
 
 // This is our main entry point:
+// With ENABLE_GTK4, the VCL plugin providing create_SalInstance() is
+// vclplug_gtk4 (statically linked into the single native library), so the
+// headless/SVP based Android instance must not define it here.
+#if !defined(ENABLE_GTK4)
 extern "C" SalInstance *create_SalInstance()
 {
     LOGI("Android: create_SalInstance!");
     AndroidSalInstance* pInstance = new AndroidSalInstance( std::make_unique<SvpSalYieldMutex>() );
     return pInstance;
 }
+#endif
 
 void AndroidSalSystem::ShowNativeMessageBox(const OUString& rTitle, const OUString& rMessage)
 {

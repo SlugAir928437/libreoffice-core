@@ -37,6 +37,11 @@
 #include <osl/diagnose.h>
 #include <i18nlangtag/languagetag.hxx>
 
+#if defined ANDROID
+#include <android/log.h>
+#include <rtl/ustring.hxx>
+#endif
+
 const ::sal_Int32 ID_CORRUPT_UICONFIG_SHARE   = 1;
 const ::sal_Int32 ID_CORRUPT_UICONFIG_USER    = 2;
 const ::sal_Int32 ID_CORRUPT_UICONFIG_GENERAL = 3;
@@ -220,8 +225,14 @@ css::uno::Reference< css::embed::XStorage > PresetHandler::getOrCreateRootStorag
     {
         xStorage.set(xStorageFactory->createInstanceWithArguments(lArgs), css::uno::UNO_QUERY_THROW);
     }
-    catch(const css::uno::Exception&)
+    catch(const css::uno::Exception& e)
     {
+#if defined ANDROID
+        __android_log_print(ANDROID_LOG_ERROR, "VclSpike",
+                            "shared UI storage %s failed: %s",
+                            OUStringToOString(sShareLayer, RTL_TEXTENCODING_UTF8).getStr(),
+                            OUStringToOString(e.Message, RTL_TEXTENCODING_UTF8).getStr());
+#endif
         css::uno::Any ex(cppu::getCaughtException());
         lcl_throwCorruptedUIConfigurationException(
             ex, ID_CORRUPT_UICONFIG_SHARE);
