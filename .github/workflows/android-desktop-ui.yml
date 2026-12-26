@@ -1,0 +1,160 @@
+name: Android desktop UI (GTK4)
+
+# 构建「LibreOffice 桌面端 UI → Android」的 APK：
+#   1. 用 pixiewood 为 Android 编 GTK4（GDK 的 android 后端）
+#   2. 用 --enable-gtk4 配置 LO，编出桌面 UI 需要的静态库
+#   3. 用 vclspike 仓库的 assemble.sh 组装 assets / 静态组件表 / 链接 / Gradle 打包
+#
+# 只在手动触发（单个 ABI 大约 1.5~2.5 小时，不适合每次 push 都跑）。
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: "目标 ABI"
+        required: false
+        default: x86_64
+        type: choice
+        options:
+          - x86_64
+          - arm64-v8a
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-desktop-${{ github.ref }}-${{ inputs.abi }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: desktop-ui-${{ inputs.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+
+    env:
+      ABI: ${{ inputs.abi }}
+      VCLSPIKE_ABI: ${{ inputs.abi }}
+      # 与本地验证过的版本一致，避免上游变动导致构建漂移
+      GTK4_COMMIT: a133cb809f63866d2befea30a8d2c9a22d62a41a
+      BUILDER_COMMIT: afb1dd8c1b6194bdc3eb5d52175b97769249d46a
+
+    steps:
+      - name: Checkout LibreOffice core
+        uses: actions/checkout@v4
+
+      - name: Checkout vclspike (host project)
+        uses: actions/checkout@v4
+        with:
+          repository: SlugAir928437/libreoffice-vclspike
+          path: vclspike
+
+      - name: Fetch GTK4 Android sources
+        run: |
+          git clone --filter=blob:none https://github.com/SlugAir928437/gtk4android.git gtk
+          git -C gtk checkout "$GTK4_COMMIT"
+          git clone https://github.com/sp1ritCS/gtk-android-builder.git gtk-android-builder
+          git -C gtk-android-builder checkout "$BUILDER_COMMIT"
+          du -sh gtk gtk-android-builder
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/lib/android/sdk/ndk "$AGENT_TOOLSDIRECTORY"
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential autoconf automake libtool pkg-config bison flex gperf \
+            nasm patch git zip unzip uuid-dev ccache gettext ninja-build \
+            python3 python3-dev python3-setuptools python3-pip python3-lxml python3-polib \
+            libarchive-dev libbz2-dev liblzma-dev zlib1g-dev libzip-dev libexpat1-dev \
+            libcairo2-dev libcups2-dev libfontconfig1-dev libfreetype-dev libglib2.0-dev \
+            libgraphite2-dev libharfbuzz-dev libicu-dev libdbus-1-dev libdbus-glib-1-dev \
+            libssl-dev libcurl4-openssl-dev libkrb5-dev liblcms2-dev libjpeg-dev \
+            libpng-dev libtiff-dev libwebp-dev libopenjp2-7-dev libxml2-dev libxslt1-dev \
+            libnss3-dev libnspr4-dev libpam0g-dev libcap-dev libacl1-dev libattr1-dev \
+            libmariadb-dev libpq-dev libldap2-dev libsasl2-dev libgpgme-dev \
+            libx11-dev libxext-dev libxrender-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxfixes-dev libxdamage-dev libxt-dev libsm-dev libice-dev \
+            libxau-dev libxdmcp-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev \
+            perl libglib-perl libglib-object-introspection-perl libxml-libxml-perl \
+            libxml-libxslt-perl libset-scalar-perl libjson-perl libipc-run-perl \
+            libarchive-tar-perl gir1.2-appstream-1.0 libappstream-dev
+          sudo apt-get clean
+
+      # GTK 4.23 的 meson 要求比 24.04 自带的新
+      - name: Install meson
+        run: |
+          python3 -m pip install --user --upgrade "meson>=1.6"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/meson" --version
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Download Android NDK r28c
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ndk.zip" \
+            https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$HOME"
+          echo "ANDROID_NDK_HOME=$HOME/android-ndk-r28c" >> "$GITHUB_ENV"
+
+      - name: Resolve target
+        run: |
+          case "$ABI" in
+            arm64-v8a)
+              echo "ARCH=aarch64" >> "$GITHUB_ENV"
+              echo "HOST=aarch64-linux-android" >> "$GITHUB_ENV"
+              ;;
+            x86_64)
+              echo "ARCH=x86_64" >> "$GITHUB_ENV"
+              echo "HOST=x86_64-linux-android" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "::error::unsupported ABI $ABI"
+              exit 1
+              ;;
+          esac
+          echo "CORE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "GTK_SRC=$GITHUB_WORKSPACE/gtk" >> "$GITHUB_ENV"
+          echo "BUILDER=$GITHUB_WORKSPACE/gtk-android-builder" >> "$GITHUB_ENV"
+          echo "G=$GITHUB_WORKSPACE/gtk/.pixiewood/root" >> "$GITHUB_ENV"
+          echo "NDK=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: desktop-ui-${{ inputs.abi }}
+          max-size: 3G
+
+      - name: Build GTK4 for Android
+        run: bash vclspike/ci/build-gtk4.sh
+
+      - name: Build LibreOffice static libraries
+        run: ENABLE_CCACHE=1 bash vclspike/ci/build-lo-libs.sh
+
+      - name: Assemble APK
+        run: |
+          df -h /
+          bash vclspike/assemble.sh
+          ls -l vclspike/android/app/build/outputs/apk/debug/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: libreoffice-desktop-ui-${{ inputs.abi }}
+          path: vclspike/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
