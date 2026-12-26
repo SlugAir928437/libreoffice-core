@@ -37,6 +37,19 @@ typedef struct {
 const lib_to_factory_mapping *lo_get_factory_map(void);
 const lib_to_constructor_mapping *lo_get_constructor_map(void);
 
+#if defined(__ANDROID__)
+/* Android desktop UI: big application modules (Writer/Calc/Impress) are not
+ * statically linked into libvclspike.so, but loaded on demand as separate
+ * shared libraries. Maps the archive name used as component uri by the build
+ * (e.g. "libsclo.a") to the shared library file name. */
+typedef struct {
+    const char *archive_name;
+    const char *shared_library;
+} lib_to_dynamic_lib_mapping;
+
+const lib_to_dynamic_lib_mapping *lo_get_dynamic_lib_map(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

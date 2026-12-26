@@ -1461,7 +1461,7 @@ int Desktop::Main()
     Reference<XDesktop2> xDesktop = css::frame::Desktop::create(xContext);
     LOS_LOG("LODESKTOP after Desktop::create %d\n", int(xDesktop.is()));
 
-#if HAVE_FEATURE_UPDATE_MAR
+#if HAVE_FEATURE_UPDATE_MAR && !defined(__ANDROID__)
     if (!rCmdLineArgs.IsHeadless()
         && (officecfg::Office::Update::Update::Enabled::get()
             || std::getenv("LIBO_UPDATER_TEST_ENABLE")))

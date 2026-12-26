@@ -35,7 +35,7 @@ jobs:
       ABI: ${{ inputs.abi }}
       VCLSPIKE_ABI: ${{ inputs.abi }}
       # 与本地验证过的版本一致，避免上游变动导致构建漂移
-      GTK4_COMMIT: 31ae6ed8fe4fbf899ee088682bee8ae06845aaa3
+      GTK4_COMMIT: 26a11b225ab06167a4792c653e97b73b5f525140
       BUILDER_COMMIT: afb1dd8c1b6194bdc3eb5d52175b97769249d46a
 
     steps:

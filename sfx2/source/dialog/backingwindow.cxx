@@ -143,6 +143,10 @@ public:
 
     virtual bool MouseButtonUp(const MouseEvent& rMEvt) override
     {
+#if defined(__ANDROID__)
+        (void) rMEvt;
+        return true;
+#else
         if (rMEvt.IsLeft())
         {
             OUString sURL = officecfg::Office::Common::Menus::VolunteerURL::get();
@@ -155,6 +159,7 @@ public:
                                          css::system::SystemShellExecuteFlags::URIS_ONLY);
         }
         return true;
+#endif
     }
 
     virtual void Paint(vcl::RenderContext& rRenderContext, const tools::Rectangle&) override
@@ -299,16 +304,24 @@ void BackingWindow::initDonationBanner()
 
 IMPL_STATIC_LINK_NOARG(BackingWindow, OnDonateLinkClick, weld::LinkButton&, bool)
 {
+#if defined(__ANDROID__)
+    return true;
+#else
     SfxDispatcher &rDispatcher = *SfxGetpApp()->GetDispatcher_Impl();
     rDispatcher.Execute(SID_DONATION, SfxCallMode::ASYNCHRON);
 
     return true;
+#endif
 }
 
 IMPL_LINK(BackingWindow, ClickHelpHdl, weld::Button&, rButton, void)
 {
+#if defined(__ANDROID__)
+    (void) rButton;
+#else
     if (Help* pHelp = Application::GetHelp())
         pHelp->Start(m_xContainer->get_help_id(), &rButton);
+#endif
 }
 
 BackingWindow::~BackingWindow()
@@ -640,6 +653,9 @@ void BackingWindow::setOwningFrame( const css::uno::Reference< css::frame::XFram
 
 IMPL_STATIC_LINK_NOARG(BackingWindow, ExtLinkClickHdl, weld::Button&, void)
 {
+#if defined(__ANDROID__)
+    return;
+#else
     try
     {
         OUString sURL;
@@ -662,6 +678,7 @@ IMPL_STATIC_LINK_NOARG(BackingWindow, ExtLinkClickHdl, weld::Button&, void)
     catch (const Exception&)
     {
     }
+#endif
 }
 
 void BackingWindow::applyFilter()

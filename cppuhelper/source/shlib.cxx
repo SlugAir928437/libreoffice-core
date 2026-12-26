@@ -21,7 +21,13 @@
 
 #include <cassert>
 #include <cstdlib>
+#include <cstring>
+#include <string>
 #include <string_view>
+
+#if defined DISABLE_DYNLOADING && defined __ANDROID__
+#include <dlfcn.h>
+#endif
 
 #ifdef IOS
 #include <premac.h>
@@ -68,6 +74,46 @@ css::uno::Environment cppuhelper::detail::getEnvironment(
 }
 
 namespace {
+
+#if defined DISABLE_DYNLOADING && defined __ANDROID__
+/* Android desktop UI: modules like Writer/Calc/Impress live in separate
+ * shared libraries and are dlopen()ed here on first component lookup. */
+void * resolveDynamicComponentSymbol(OUString const & uri, char const * symbol)
+{
+    lib_to_dynamic_lib_mapping const * map = lo_get_dynamic_lib_map();
+    if (map == nullptr || symbol == nullptr)
+        return nullptr;
+    OString aUri(OUStringToOString(uri, RTL_TEXTENCODING_ASCII_US));
+    for (int i = 0; map[i].archive_name != nullptr; ++i) {
+        if (std::strcmp(map[i].archive_name, aUri.getStr()) != 0)
+            continue;
+        static int s_anchor = 0;
+        Dl_info info;
+        std::string aPath;
+        if (dladdr(&s_anchor, &info) != 0 && info.dli_fname != nullptr) {
+            std::string aSelf(info.dli_fname);
+            auto n = aSelf.find_last_of('/');
+            if (n != std::string::npos)
+                aPath = aSelf.substr(0, n + 1);
+        }
+        aPath += map[i].shared_library;
+        void * handle = dlopen(aPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (handle == nullptr) {
+            SAL_WARN("cppuhelper.shlib", "dlopen " << aPath << " failed: " << dlerror());
+            return nullptr;
+        }
+        void * fp = dlsym(handle, symbol);
+        if (fp == nullptr) {
+            SAL_WARN("cppuhelper.shlib", "dlsym " << symbol << " in " << aPath
+                     << " failed: " << dlerror());
+        } else {
+            SAL_INFO("cppuhelper.shlib", "loaded " << symbol << " from " << aPath);
+        }
+        return fp;
+    }
+    return nullptr;
+}
+#endif
 
 #if !defined DISABLE_DYNLOADING
 
@@ -271,6 +317,17 @@ void cppuhelper::detail::loadSharedLibComponentFactory(
                 break;
             }
         }
+#if defined __ANDROID__
+        if (fp == 0) {
+            OUString aSym(prefix);
+            if (!aSym.isEmpty())
+                aSym += "_";
+            aSym += COMPONENT_GETFACTORY;
+            OString aSymAscii(OUStringToOString(aSym, RTL_TEXTENCODING_ASCII_US));
+            fp = reinterpret_cast<component_getFactoryFunc>(
+                resolveDynamicComponentSymbol(uri, aSymAscii.getStr()));
+        }
+#endif
         if (fp == 0) {
             SAL_WARN("cppuhelper", "unknown factory name \"" << uri << "\"");
 #ifdef IOS
@@ -295,6 +352,16 @@ void cppuhelper::detail::loadSharedLibComponentFactory(
                 return;
             }
         }
+#if defined __ANDROID__
+        {
+            OString aCtor(OUStringToOString(constructor, RTL_TEXTENCODING_ASCII_US));
+            if (void * fp = resolveDynamicComponentSymbol(uri, aCtor.getStr())) {
+                *constructorFunction
+                    = reinterpret_cast<ImplementationConstructorFn *>(fp);
+                return;
+            }
+        }
+#endif
         SAL_WARN("cppuhelper", "unknown constructor name \"" << constructor << "\"");
 #ifdef IOS
             NSLog(@"Unknown constructor %s", constructor.toUtf8().getStr());

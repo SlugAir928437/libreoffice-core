@@ -40,6 +40,9 @@
 
 #include <utility>
 #include <vcl/svapp.hxx>
+#ifdef ANDROID
+#include <gio/gio.h>
+#endif
 
 #include <o3tl/string_view.hxx>
 #include <tools/urlobj.hxx>
@@ -737,6 +740,11 @@ uno::Sequence<OUString> SAL_CALL SalGtkFilePicker::getSelectedFiles()
 {
     SolarMutexGuard g;
 
+#ifdef ANDROID
+    if (m_aAndroidFiles.hasElements())
+        return m_aAndroidFiles;
+#endif
+
     OSL_ASSERT( m_pDialog != nullptr );
 
 #if !GTK_CHECK_VERSION(4, 0, 0)
@@ -926,8 +934,196 @@ GtkColumnView* lcl_findColumnView(GtkWidget* pWidget)
 }
 #endif
 
+#ifdef ANDROID
+namespace
+{
+/* GTK 的 Android 文件选择器返回 content:// URI，LibreOffice 的 UCB 只认本地
+ * 文件；这里用 GIO（GdkAndroidContentFile 实现了 GFileInputStream）把内容
+ * 拷进应用 cache 的 open/ 目录，再返回 file:// URL。 */
+std::string androidStageDocument(GFile* pFile)
+{
+    char* pUri = g_file_get_uri(pFile);
+    if (!pUri)
+        return {};
+    if (g_str_has_prefix(pUri, "file://"))
+    {
+        std::string aUri(pUri);
+        g_free(pUri);
+        return aUri;
+    }
+    SAL_INFO("vcl.gtk", "Android picker: staging " << pUri);
+
+    GError* pError = nullptr;
+    std::string aName = "document";
+    GFileInfo* pInfo = g_file_query_info(pFile, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME,
+                                         G_FILE_QUERY_INFO_NONE, nullptr, &pError);
+    if (pInfo)
+    {
+        if (const char* pDisplayName = g_file_info_get_display_name(pInfo))
+            aName = pDisplayName;
+        g_object_unref(pInfo);
+    }
+    else if (pError)
+    {
+        SAL_WARN("vcl.gtk", "Android picker: query_info failed: " << pError->message);
+        g_clear_error(&pError);
+    }
+    for (char& c : aName)
+        if (c == '/' || c == '\\')
+            c = '_';
+
+    const char* pCache = getenv("VCLSPIKE_CACHE_DIR");
+    std::string aDir = (pCache && *pCache) ? std::string(pCache) : std::string(g_get_tmp_dir());
+    aDir += "/open";
+    g_mkdir_with_parents(aDir.c_str(), 0700);
+    static int nSeq = 0;
+    const std::string aPath = aDir + "/" + std::to_string(++nSeq) + "-" + aName;
+
+    GFile* pDest = g_file_new_for_path(aPath.c_str());
+    GFileInputStream* pInput = g_file_read(pFile, nullptr, &pError);
+    GFileOutputStream* pOutput = nullptr;
+    if (pInput)
+        pOutput = g_file_replace(pDest, nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, &pError);
+    gssize nCopied = -1;
+    if (pOutput)
+    {
+        nCopied = g_output_stream_splice(
+            G_OUTPUT_STREAM(pOutput), G_INPUT_STREAM(pInput),
+            static_cast<GOutputStreamSpliceFlags>(G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE
+                                                  | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET),
+            nullptr, &pError);
+    }
+    else if (pInput)
+        g_object_unref(pInput);
+    std::string aResult;
+    if (pError)
+    {
+        SAL_WARN("vcl.gtk", "Android picker: copy failed: " << pError->message);
+        g_clear_error(&pError);
+    }
+    if (pOutput)
+        g_object_unref(pOutput);
+    g_object_unref(pDest);
+
+    if (nCopied >= 0)
+    {
+        if (char* pOutUri = g_filename_to_uri(aPath.c_str(), nullptr, nullptr))
+        {
+            aResult = pOutUri;
+            g_free(pOutUri);
+            SAL_INFO("vcl.gtk", "Android picker: " << pUri << " -> " << aPath);
+        }
+    }
+    g_free(pUri);
+    return aResult;
+}
+
+struct AndroidPickWait
+{
+    bool bDone = false;
+    int nResponse = GTK_RESPONSE_CANCEL;
+};
+
+void androidPickResponse(GtkNativeDialog*, int nResponse, gpointer pUser)
+{
+    auto* pWait = static_cast<AndroidPickWait*>(pUser);
+    pWait->bDone = true;
+    pWait->nResponse = nResponse;
+}
+}
+
+sal_Int16 SalGtkFilePicker::executeAndroid()
+{
+    SolarMutexGuard g;
+    if (!mbInitialized)
+        impl_initialize(nullptr, FILEOPEN_SIMPLE);
+    OSL_ASSERT(m_pDialog != nullptr);
+
+    m_aAndroidFiles.realloc(0);
+
+    GtkWindow* pParent = nullptr;
+    if (m_pParentWidget && GTK_IS_WINDOW(m_pParentWidget))
+        pParent = GTK_WINDOW(m_pParentWidget);
+    if (!pParent)
+        pParent = RunDialog::GetTransientFor();
+    if (!pParent)
+    {
+        GList* pWins = gtk_window_list_toplevels();
+        for (GList* p = pWins; p; p = p->next)
+        {
+            if (GTK_IS_WINDOW(p->data) && gtk_widget_get_visible(GTK_WIDGET(p->data)))
+            {
+                pParent = GTK_WINDOW(p->data);
+                break;
+            }
+        }
+        g_list_free(pWins);
+    }
+    if (!pParent)
+    {
+        SAL_WARN("vcl.gtk", "Android picker has no transient parent window");
+        return ExecutableDialogResults::CANCEL;
+    }
+
+    /* 不把 GtkFileChooserDialog 上的过滤规则复制给 Native：VCL 的规则是
+     * "*.docx" 这类 glob 模式，而 Android 实现只识别 MIME 规则，复制过去会得到
+     * 空的 EXTRA_MIME_TYPES。保持默认的 any type 让系统文档选择器列出所有文件。 */
+    const gchar* pTitle = gtk_window_get_title(GTK_WINDOW(m_pDialog));
+    const OString aAccept = getOpenText();
+    const OString aCancel = getCancelText();
+    GtkFileChooserNative* pNative = gtk_file_chooser_native_new(
+        pTitle ? pTitle : "", pParent, GTK_FILE_CHOOSER_ACTION_OPEN,
+        aAccept.getStr(), aCancel.getStr());
+    gtk_file_chooser_set_select_multiple(
+        GTK_FILE_CHOOSER(pNative),
+        gtk_file_chooser_get_select_multiple(GTK_FILE_CHOOSER(m_pDialog)));
+
+    AndroidPickWait aWait;
+    g_signal_connect(pNative, "response", G_CALLBACK(androidPickResponse), &aWait);
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(pNative));
+    while (!aWait.bDone)
+    {
+        if (!Application::Reschedule(true))
+            g_usleep(10 * 1000);
+    }
+
+    sal_Int16 nRet = ExecutableDialogResults::CANCEL;
+    if (aWait.nResponse == GTK_RESPONSE_ACCEPT)
+    {
+        std::vector<OUString> aStaged;
+        if (GListModel* pFiles = gtk_file_chooser_get_files(GTK_FILE_CHOOSER(pNative)))
+        {
+            const guint nFiles = g_list_model_get_n_items(pFiles);
+            for (guint i = 0; i < nFiles; ++i)
+            {
+                GFile* pFile = G_FILE(g_list_model_get_item(pFiles, i));
+                if (!pFile)
+                    continue;
+                const std::string aUrl = androidStageDocument(pFile);
+                if (!aUrl.empty())
+                    aStaged.push_back(OUString::fromUtf8(aUrl.c_str()));
+                g_object_unref(pFile);
+            }
+            g_object_unref(pFiles);
+        }
+        if (!aStaged.empty())
+        {
+            m_aAndroidFiles = css::uno::Sequence<OUString>(aStaged.data(), aStaged.size());
+            nRet = ExecutableDialogResults::OK;
+        }
+    }
+
+    g_signal_handlers_disconnect_by_data(pNative, &aWait);
+    g_object_unref(pNative);
+    return nRet;
+}
+#endif
+
 sal_Int16 SAL_CALL SalGtkFilePicker::execute()
 {
+#ifdef ANDROID
+    return executeAndroid();
+#else
     SolarMutexGuard g;
 
     if (!mbInitialized)
@@ -1125,6 +1321,7 @@ sal_Int16 SAL_CALL SalGtkFilePicker::execute()
         g_signal_handler_disconnect(GTK_FILE_CHOOSER( m_pDialog ), mnHID_SelectionChange);
 
     return retVal;
+#endif
 }
 
 // cf. offapi/com/sun/star/ui/dialogs/ExtendedFilePickerElementIds.idl

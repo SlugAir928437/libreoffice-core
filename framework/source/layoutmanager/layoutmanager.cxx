@@ -97,7 +97,7 @@ LayoutManager::LayoutManager( const Reference< XComponentContext >& xContext ) :
         , m_bVisible( true )
         , m_bParentWindowVisible( false )
         , m_bMustDoLayout( true )
-#if HAVE_FEATURE_DESKTOP
+#if HAVE_FEATURE_DESKTOP || defined(__ANDROID__)
         , m_bAutomaticToolbars( true )
 #else
         , m_bAutomaticToolbars( false )

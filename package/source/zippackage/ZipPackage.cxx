@@ -197,8 +197,14 @@ void ZipPackage::checkZipEntriesWithDD()
                 }
                 if (!xStream->getPropertyValue("WasEncrypted").get<bool>())
                 {
-                    SAL_INFO("package", "entry STORED with data descriptor but not encrypted: \"" << rEntry.sPath << "\"");
-                    throw ZipIOException(u"entry STORED with data descriptor but not encrypted"_ustr);
+                    // Some producers (e.g. WPS/Android streaming zip writers) store already-compressed
+                    // media entries uncompressed and put their CRC/sizes in a trailing data descriptor.
+                    // ZipFile::scanEntries has already verified the descriptor against the central
+                    // directory, so accept it when the sizes are consistent instead of declaring the
+                    // whole package corrupt.
+                    if (rEntry.nCompressedSize != rEntry.nSize)
+                        throw ZipIOException(u"entry STORED with data descriptor but not encrypted"_ustr);
+                    continue;
                 }
             }
         }

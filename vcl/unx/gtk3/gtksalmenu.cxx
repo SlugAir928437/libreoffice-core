@@ -73,6 +73,23 @@ typedef std::pair<GtkSalMenu*, sal_uInt16> MenuAndId;
 
 namespace
 {
+    sal_uInt64 parse_menu_pointer(std::string_view s)
+    {
+        if (s.empty())
+            return 0;
+        sal_uInt64 n = 0;
+        for (char c : s)
+        {
+            if (c < '0' || c > '9')
+                return 0;
+            const sal_uInt64 nDigit = static_cast<sal_uInt64>(c - '0');
+            if (n > (~sal_uInt64(0) - nDigit) / 10)
+                return 0;
+            n = n * 10 + nDigit;
+        }
+        return n;
+    }
+
     MenuAndId decode_command(const gchar *action_name)
     {
         std::string_view sCommand(action_name);
@@ -82,7 +99,10 @@ namespace
         std::string_view sGtkSalMenu = o3tl::getToken(sCommand, 0, '-', nIndex);
         std::string_view sItemId = o3tl::getToken(sCommand, 0, '-', nIndex);
 
-        GtkSalMenu* pSalSubMenu = reinterpret_cast<GtkSalMenu*>(o3tl::toInt64(sGtkSalMenu));
+        // Android arm64 heap pointers use a tagged top byte (e.g. 0xb4...),
+        // so their decimal value exceeds SAL_MAX_INT64. Parse as unsigned,
+        // otherwise o3tl::toInt64 overflows and returns 0 (null GtkSalMenu*).
+        GtkSalMenu* pSalSubMenu = reinterpret_cast<GtkSalMenu*>(parse_menu_pointer(sGtkSalMenu));
 
         assert(sWindow == "window" && pSalSubMenu);
         (void) sWindow;
@@ -953,16 +973,24 @@ void GtkSalMenu::CreateMenuBarWidget()
     gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(mpMenuAllowShrinkWidget), GTK_SHADOW_NONE);
     // tdf#129634 don't allow this scrolled window as a candidate to tab into
     gtk_widget_set_can_focus(GTK_WIDGET(mpMenuAllowShrinkWidget), false);
-#else
-    mpMenuAllowShrinkWidget = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(mpMenuAllowShrinkWidget), false);
-#endif
     // tdf#116290 external policy on scrolledwindow will not show a scrollbar,
     // but still allow scrolled window to not be sized to the child content.
     // So the menubar can be shrunk past its nominal smallest width.
     // Unlike a hack using GtkFixed/GtkLayout the correct placement of the menubar occurs under RTL
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(mpMenuAllowShrinkWidget), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
     gtk_grid_attach(GTK_GRID(mpMenuBarContainerWidget), mpMenuAllowShrinkWidget, 0, 0, 1, 1);
+#else
+#if !defined(__ANDROID__)
+    mpMenuAllowShrinkWidget = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(mpMenuAllowShrinkWidget), false);
+    // tdf#116290 external policy on scrolledwindow will not show a scrollbar,
+    // but still allow scrolled window to not be sized to the child content.
+    // So the menubar can be shrunk past its nominal smallest width.
+    // Unlike a hack using GtkFixed/GtkLayout the correct placement of the menubar occurs under RTL
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(mpMenuAllowShrinkWidget), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+    gtk_grid_attach(GTK_GRID(mpMenuBarContainerWidget), mpMenuAllowShrinkWidget, 0, 0, 1, 1);
+#endif
+#endif
 
 #if !GTK_CHECK_VERSION(4, 0, 0)
     mpMenuBarWidget = gtk_menu_bar_new_from_model(mpMenuModel);
@@ -972,11 +1000,19 @@ void GtkSalMenu::CreateMenuBarWidget()
 
     gtk_widget_insert_action_group(mpMenuBarWidget, "win", mpActionGroup);
     gtk_widget_set_hexpand(GTK_WIDGET(mpMenuBarWidget), true);
-    gtk_widget_set_hexpand(mpMenuAllowShrinkWidget, true);
 #if !GTK_CHECK_VERSION(4, 0, 0)
+    gtk_widget_set_hexpand(GTK_WIDGET(mpMenuAllowShrinkWidget), true);
     gtk_container_add(GTK_CONTAINER(mpMenuAllowShrinkWidget), mpMenuBarWidget);
 #else
+#if defined(__ANDROID__)
+    // Android phone widths: the patched GtkPopoverMenuBar layout wraps items
+    // onto additional rows, so attach it directly instead of clipping it in a
+    // scrolled window. All top-level menus (Tools/Window/Help/...) stay visible.
+    gtk_grid_attach(GTK_GRID(mpMenuBarContainerWidget), mpMenuBarWidget, 0, 0, 1, 1);
+#else
+    gtk_widget_set_hexpand(GTK_WIDGET(mpMenuAllowShrinkWidget), true);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(mpMenuAllowShrinkWidget), mpMenuBarWidget);
+#endif
 #endif
 
 #if !GTK_CHECK_VERSION(4, 0, 0)
@@ -985,7 +1021,9 @@ void GtkSalMenu::CreateMenuBarWidget()
 #endif
 
     gtk_widget_set_visible(mpMenuBarWidget, true);
+#if !GTK_CHECK_VERSION(4, 0, 0) || !defined(__ANDROID__)
     gtk_widget_set_visible(mpMenuAllowShrinkWidget, true);
+#endif
     gtk_widget_set_visible(mpMenuBarContainerWidget, true);
 
     ShowCloseButton( static_cast<MenuBar*>(mpVCLMenu.get())->HasCloseButton() );
@@ -1374,12 +1412,19 @@ void GtkSalMenu::Activate(const gchar* pCommand)
 {
     MenuAndId aMenuAndId = decode_command(pCommand);
     GtkSalMenu* pSalMenu = aMenuAndId.first;
+    if (!pSalMenu || !pSalMenu->GetMenu())
+        return;
     Menu* pVclMenu = pSalMenu->GetMenu();
     if (pVclMenu->isDisposed())
         return;
     GtkSalMenu* pTopLevel = pSalMenu->GetTopLevel();
     Menu* pVclSubMenu = pVclMenu->GetPopupMenu(aMenuAndId.second);
-    GtkSalMenu* pSubMenu = pSalMenu->GetItemAtPos(pVclMenu->GetItemPos(aMenuAndId.second))->mpSubMenu;
+    const sal_uInt16 nItemPos = pVclMenu->GetItemPos(aMenuAndId.second);
+    if (nItemPos == 0xFFFF || nItemPos >= pSalMenu->GetItemCount() || !pVclSubMenu)
+        return;
+    GtkSalMenu* pSubMenu = pSalMenu->GetItemAtPos(nItemPos)->mpSubMenu;
+    if (!pSubMenu || !pTopLevel->GetMenu())
+        return;
 
     pSubMenu->mbInActivateCallback = true;
     pTopLevel->GetMenu()->HandleMenuActivateEvent(pVclSubMenu);
@@ -1391,12 +1436,15 @@ void GtkSalMenu::Deactivate(const gchar* pCommand)
 {
     MenuAndId aMenuAndId = decode_command(pCommand);
     GtkSalMenu* pSalMenu = aMenuAndId.first;
+    if (!pSalMenu || !pSalMenu->GetMenu())
+        return;
     Menu* pVclMenu = pSalMenu->GetMenu();
     if (pVclMenu->isDisposed())
         return;
     GtkSalMenu* pTopLevel = pSalMenu->GetTopLevel();
     Menu* pVclSubMenu = pVclMenu->GetPopupMenu(aMenuAndId.second);
-    pTopLevel->GetMenu()->HandleMenuDeActivateEvent(pVclSubMenu);
+    if (pVclSubMenu && pTopLevel->GetMenu())
+        pTopLevel->GetMenu()->HandleMenuDeActivateEvent(pVclSubMenu);
 }
 
 void GtkSalMenu::EnableUnity(bool bEnable)

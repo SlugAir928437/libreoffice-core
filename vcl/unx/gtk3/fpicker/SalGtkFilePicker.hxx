@@ -143,10 +143,16 @@ class SalGtkFilePicker : public SalGtkPicker, public SalGtkFilePicker_Base
         void impl_directoryChanged( const css::ui::dialogs::FilePickerEvent& aEvent );
         void impl_controlStateChanged( const css::ui::dialogs::FilePickerEvent& aEvent );
         void impl_initialize(GtkWidget* pParentWidget, sal_Int16 templateId);
+#ifdef ANDROID
+        sal_Int16 executeAndroid();
+#endif
 
     private:
         css::uno::Reference< css::ui::dialogs::XFilePickerListener >
             m_xListener;
+#ifdef ANDROID
+        css::uno::Sequence< OUString > m_aAndroidFiles;
+#endif
         std::unique_ptr<std::vector<FilterEntry>> m_pFilterVector;
         GtkWidget  *m_pVBox;
         GtkWidget  *m_pFilterExpander;

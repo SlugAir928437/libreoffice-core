@@ -2175,36 +2175,19 @@ bool GtkSalFrame::AllocateFrame()
     if (m_pSurface)
         cairo_surface_destroy(m_pSurface);
 
-#if defined(ANDROID)
-    /* Android spike: GTK4 的绘制上下文是逻辑坐标（像素 = 逻辑 * scale），
-     * 之前按 1x 建后台 surface 会被 GTK 放大 3 倍（文字模糊、窗口超出屏幕）。
-     * 这里按 GDK 的 scale 建物理像素 surface，并把 device scale 告诉 cairo，
-     * 于是 VCL 内部仍然用逻辑坐标绘制，出图却是物理分辨率。 */
-    const int nScale = m_pDrawingArea ? gtk_widget_get_scale_factor(GTK_WIDGET(m_pDrawingArea)) : 1;
-    const double fScale = nScale > 0 ? nScale : 1.0;
-    m_pSurface = surface_create_similar_surface(widget_get_surface(m_pWindow),
-                                                CAIRO_CONTENT_COLOR_ALPHA,
-                                                aFrameSize.getX() * fScale,
-                                                aFrameSize.getY() * fScale);
-    if (m_pSurface)
-        cairo_surface_set_device_scale(m_pSurface, fScale, fScale);
-#else
+    // gdk_surface_create_similar_surface() 已经按 surface 的 scale factor 分配物理像素并设置
+    // device scale；这里必须传逻辑尺寸，不能再手动乘一次 scale。
     m_pSurface = surface_create_similar_surface(widget_get_surface(m_pWindow),
                                                 CAIRO_CONTENT_COLOR_ALPHA,
                                                 aFrameSize.getX(),
                                                 aFrameSize.getY());
-#endif
     m_aFrameSize = aFrameSize;
 
     cairo_surface_set_user_data(m_pSurface, SvpSalGraphics::getDamageKey(), &m_aDamageHandler, nullptr);
     SAL_INFO("vcl.gtk3", "allocated Frame size of " << maGeometry.width() << " x " << maGeometry.height());
     VCLPAINT_LOG("AllocateFrame %dx%d surface=%p status=%d scale=%.2f", aFrameSize.getX(), aFrameSize.getY(),
                  (void*)m_pSurface, m_pSurface ? (int)cairo_surface_status(m_pSurface) : -1,
-#if defined(ANDROID)
-                 fScale
-#else
                  1.0
-#endif
                  );
 
     if (m_pGraphics)

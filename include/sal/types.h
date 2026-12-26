@@ -214,7 +214,7 @@ typedef void *                   sal_Handle;
 #   define SAL_CALL         __cdecl
 #elif defined SAL_UNX
 #   if defined(__GNUC__)
-#     if defined(DISABLE_DYNLOADING)
+#     if defined(DISABLE_DYNLOADING) && !defined(__ANDROID__)
 #       define SAL_DLLPUBLIC_EXPORT  __attribute__ ((visibility("hidden")))
 #       define SAL_JNI_EXPORT        __attribute__ ((visibility("default")))
 #       define SAL_DLLPUBLIC_IMPORT  __attribute__ ((visibility("hidden")))
@@ -222,6 +222,10 @@ typedef void *                   sal_Handle;
 #       define SAL_DLLPUBLIC_TEMPLATE __attribute__ ((visibility("hidden")))
 #       define SAL_DLLPUBLIC_RTTI     __attribute__ ((visibility("default")))
 #     else
+// Android desktop UI: modules (Writer/Calc/Impress) are linked as separate
+// shared libraries, so SAL_DLLPUBLIC must be default-visible / preemptible,
+// as in a normal dynamic-loading build, even though LO's Android build keeps
+// DISABLE_DYNLOADING for its static component registration.
 #       define SAL_DLLPUBLIC_EXPORT  __attribute__ ((visibility("default")))
 #       define SAL_JNI_EXPORT        __attribute__ ((visibility("default")))
 #       define SAL_DLLPUBLIC_IMPORT  __attribute__ ((visibility("default")))

@@ -15,6 +15,8 @@
 #include <comphelper/processfactory.hxx>
 #include <unx/gtk/gtkdata.hxx>
 #include <vcl/builder.hxx>
+#include <unotools/resmgr.hxx>
+#include <rtl/ustring.hxx>
 #include <cairo/cairo-gobject.h>
 #include "convert3to4.hxx"
 
@@ -1563,6 +1565,47 @@ void ensure_cairo_surface_type()
 }
 }
 
+#if defined(__ANDROID__)
+namespace {
+// GTK's libintl on Android is only a stub that returns msgids unchanged, so
+// GtkBuilder cannot resolve LibreOffice's .mo catalogs itself.  Translate the
+// translatable nodes in memory with LibreOffice's own ResMgr/Boost.Locale
+// machinery before handing the document to GtkBuilder.
+void LocalizeUiNode(const css::uno::Reference<css::xml::dom::XNode>& xNode,
+                    const std::locale& rLocale)
+{
+    if (!xNode.is())
+        return;
+    if (xNode->getNodeType() == css::xml::dom::NodeType_ELEMENT_NODE)
+    {
+        css::uno::Reference<css::xml::dom::XNamedNodeMap> xMap = xNode->getAttributes();
+        css::uno::Reference<css::xml::dom::XNode> xTranslatable
+            = xMap.is() ? xMap->getNamedItem("translatable") : nullptr;
+        if (xTranslatable.is() && xTranslatable->getNodeValue() == "yes")
+        {
+            css::uno::Reference<css::xml::dom::XNode> xContextNode
+                = xMap.is() ? xMap->getNamedItem("context") : nullptr;
+            OUString sContext = xContextNode.is() ? xContextNode->getNodeValue() : OUString();
+            css::uno::Reference<css::xml::dom::XNode> xText = xNode->getFirstChild();
+            if (!sContext.isEmpty() && xText.is()
+                && xText->getNodeType() == css::xml::dom::NodeType_TEXT_NODE)
+            {
+                OString sContextUtf8 = OUStringToOString(sContext, RTL_TEXTENCODING_UTF8);
+                OString sValueUtf8
+                    = OUStringToOString(xText->getNodeValue(), RTL_TEXTENCODING_UTF8);
+                OUString sTranslated
+                    = Translate::get(TranslateId{sContextUtf8.getStr(), sValueUtf8.getStr()}, rLocale);
+                xText->setNodeValue(sTranslated);
+            }
+        }
+    }
+    for (css::uno::Reference<css::xml::dom::XNode> xChild = xNode->getFirstChild();
+         xChild.is(); xChild = xChild->getNextSibling())
+        LocalizeUiNode(xChild, rLocale);
+}
+}
+#endif
+
 void builder_add_from_gtk3_file(GtkBuilder* pBuilder, const OUString& rUri)
 {
     GError* err = nullptr;
@@ -1573,6 +1616,26 @@ void builder_add_from_gtk3_file(GtkBuilder* pBuilder, const OUString& rUri)
     css::uno::Reference<css::xml::dom::XDocumentBuilder> xBuilder
         = css::xml::dom::DocumentBuilder::create(xContext);
     css::uno::Reference<css::xml::dom::XDocument> xDocument = xBuilder->parseURI(rUri);
+
+#if defined(__ANDROID__)
+    if (xDocument.is())
+    {
+        css::uno::Reference<css::xml::dom::XElement> xRoot = xDocument->getDocumentElement();
+        if (xRoot.is())
+        {
+            css::uno::Reference<css::xml::dom::XNamedNodeMap> xRootAttrs = xRoot->getAttributes();
+            css::uno::Reference<css::xml::dom::XNode> xDomain
+                = xRootAttrs.is() ? xRootAttrs->getNamedItem("domain") : nullptr;
+            if (xDomain.is() && !xDomain->getNodeValue().isEmpty())
+            {
+                OString sDomain
+                    = OUStringToOString(xDomain->getNodeValue(), RTL_TEXTENCODING_UTF8);
+                std::locale aResLocale = Translate::Create(sDomain);
+                LocalizeUiNode(xRoot, aResLocale);
+            }
+        }
+    }
+#endif
 
     // convert it from gtk3 to gtk4
     Convert3To4(xDocument);

@@ -19,6 +19,12 @@
 
 #include <sal/config.h>
 
+#if defined(__ANDROID__)
+#include <cstdlib>
+#include <cstring>
+#endif
+
+
 #include <com/sun/star/configuration/theDefaultProvider.hpp>
 #include <com/sun/star/container/XNameAccess.hpp>
 #include <com/sun/star/lang/XLocalizable.hpp>
@@ -69,6 +75,30 @@ void setMsLangIdFallback(OUString const & locale) {
 
 }
 
+#if defined(__ANDROID__)
+namespace {
+OUString getAndroidUiLocaleFromEnv()
+{
+    const char* pLocale = std::getenv("LC_ALL");
+    if (!pLocale || !*pLocale)
+        pLocale = std::getenv("LC_MESSAGES");
+    if (!pLocale || !*pLocale)
+        pLocale = std::getenv("LANG");
+    if (!pLocale || !*pLocale || std::strcmp(pLocale, "C") == 0 || std::strcmp(pLocale, "POSIX") == 0)
+        return OUString();
+    OString sLocale(pLocale);
+    sal_Int32 n = sLocale.indexOf('.');
+    if (n >= 0)
+        sLocale = sLocale.copy(0, n);
+    n = sLocale.indexOf('@');
+    if (n >= 0)
+        sLocale = sLocale.copy(0, n);
+    sLocale = sLocale.replaceAll("_", "-");
+    return OUString::fromUtf8(sLocale);
+}
+}
+#endif
+
 bool prepareLocale() {
     // #i42730# Get the windows 16Bit locale, it should be preferred over the UI
     // locale:
@@ -98,7 +128,14 @@ bool prepareLocale() {
             inst, Desktop::GetCommandLineArgs().GetLanguage());
     }
     if (locale.isEmpty()) {
+#if defined(__ANDROID__)
+        OUString aWantedUiLocale = officecfg::System::L10N::UILocale::get();
+        if (aWantedUiLocale.isEmpty())
+            aWantedUiLocale = getAndroidUiLocaleFromEnv();
+        locale = getInstalledLocaleForSystemUILanguage(inst, true, aWantedUiLocale);
+#else
         locale = getInstalledLocaleForSystemUILanguage(inst, true);
+#endif
     }
     if (locale.isEmpty()) {
         return false;

@@ -375,8 +375,8 @@ namespace sdr::overlay
         OverlayManagerBuffered::OverlayManagerBuffered(
             OutputDevice& rOutputDevice)
         :   OverlayManager(rOutputDevice),
-            mpBufferDevice(VclPtr<VirtualDevice>::Create()),
-            mpOutputBufferDevice(VclPtr<VirtualDevice>::Create()),
+            mpBufferDevice(VclPtr<VirtualDevice>::Create(rOutputDevice)),
+            mpOutputBufferDevice(VclPtr<VirtualDevice>::Create(rOutputDevice)),
             maBufferIdle( "sdr::overlay::OverlayManagerBuffered maBufferIdle" ),
             maMapModeLastCompleteRedraw()
         {
