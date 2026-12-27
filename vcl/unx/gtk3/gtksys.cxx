@@ -194,7 +194,13 @@ int GtkSalSystem::getScreenMonitorIdx (GdkScreen *pScreen,
 
 unsigned int GtkSalSystem::GetDisplayScreenCount()
 {
-#if GTK_CHECK_VERSION(4, 0, 0)
+#if defined(__ANDROID__)
+    // Gtk Android creates one GdkAndroidMonitor per toplevel Activity, so the
+    // monitor list grows/shrinks whenever a window is opened or closed.  VCL
+    // uses this as the screen count (and Impress restarts the slide show when
+    // it changes), so report the single physical Android display instead.
+    return 1;
+#elif GTK_CHECK_VERSION(4, 0, 0)
     return g_list_model_get_n_items(gdk_display_get_monitors(mpDisplay));
 #else
     gint nMonitor;
